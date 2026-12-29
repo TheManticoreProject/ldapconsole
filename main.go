@@ -9,11 +9,11 @@ import (
 	"github.com/TheManticoreProject/Manticore/network/ldap"
 	"github.com/TheManticoreProject/Manticore/windows/credentials"
 	"github.com/TheManticoreProject/goopts/parser"
-
 	"github.com/TheManticoreProject/ldapconsole/core"
 )
 
 const VERSION = "2.1.0"
+const executableName = "manticore-ldapconsole"
 
 var (
 	// Configuration
@@ -40,49 +40,49 @@ var (
 
 func parseArgs() {
 	ap := parser.ArgumentsParser{
-		Banner: fmt.Sprintf("ldapconsole - by Remi GASCOU (Podalirius) @ TheManticoreProject - v%s", VERSION),
+		Banner: fmt.Sprintf("%s - by Remi GASCOU (Podalirius) @ TheManticoreProject - v%s", executableName, VERSION),
 	}
 	ap.SetOptShowBannerOnHelp(true)
 
 	// Configuration flags
-	group_config, err := ap.NewArgumentGroup("Configuration")
+	configGroup, err := ap.NewArgumentGroup("Configuration")
 	if err != nil {
-		fmt.Printf("[error] Error creating ArgumentGroup: %s\n", err)
+		logger.Warnf("Error creating configuration argument group: %s", err)
 	} else {
-		group_config.NewBoolArgument(&debug, "", "--debug", false, "Debug mode.")
-		group_config.NewBoolArgument(&quiet, "", "--quiet", false, "Quiet mode, do not print the banner.")
+		configGroup.NewBoolArgument(&debug, "", "--debug", false, "Debug mode.")
+		configGroup.NewBoolArgument(&quiet, "", "--quiet", false, "Hide the banner and authentication progress.")
 	}
 
 	// Non-interactive query flags
-	group_query, err := ap.NewArgumentGroup("Non-interactive query")
+	queryGroup, err := ap.NewArgumentGroup("Non-interactive query")
 	if err != nil {
-		fmt.Printf("[error] Error creating ArgumentGroup: %s\n", err)
+		logger.Warnf("Error creating query argument group: %s", err)
 	} else {
-		group_query.NewStringArgument(&query, "-q", "--query", "", false, "LDAP query to perform. If set, ldapconsole runs in non-interactive mode.")
-		group_query.NewListOfStringsArgument(&attributes, "-a", "--attribute", []string{}, false, "Attributes to extract. Can be specified multiple times.")
-		group_query.NewStringArgument(&xlsxOutput, "-x", "--xlsx", "", false, "Output results of the query to an XLSX file.")
+		queryGroup.NewStringArgument(&query, "-q", "--query", "", false, "Run a single LDAP query.")
+		queryGroup.NewListOfStringsArgument(&attributes, "-a", "--attribute", []string{}, false, "Attributes to extract. Can be specified multiple times.")
+		queryGroup.NewStringArgument(&xlsxOutput, "-x", "--xlsx", "", false, "Output results of the query to an XLSX file.")
 	}
 
 	// LDAP Connection Settings
-	group_ldapSettings, err := ap.NewArgumentGroup("LDAP Connection Settings")
+	ldapGroup, err := ap.NewArgumentGroup("LDAP Connection Settings")
 	if err != nil {
-		fmt.Printf("[error] Error creating ArgumentGroup: %s\n", err)
+		logger.Warnf("Error creating LDAP connection argument group: %s", err)
 	} else {
-		group_ldapSettings.NewStringArgument(&domainController, "-dc", "--dc-ip", "", true, "IP Address of the domain controller or KDC (Key Distribution Center) for Kerberos. If omitted, it will use the domain part (FQDN) specified in the identity parameter.")
-		group_ldapSettings.NewTcpPortArgument(&ldapPort, "-lp", "--ldap-port", 389, false, "Port number to connect to LDAP server.")
-		group_ldapSettings.NewBoolArgument(&useLdaps, "-L", "--use-ldaps", false, "Use LDAPS instead of LDAP.")
-		group_ldapSettings.NewBoolArgument(&useKerberos, "-k", "--use-kerberos", false, "Use Kerberos instead of NTLM.")
+		ldapGroup.NewStringArgument(&domainController, "-dc", "--dc-ip", "", true, "Hostname or IP address of the domain controller.")
+		ldapGroup.NewTcpPortArgument(&ldapPort, "-lp", "--ldap-port", 389, false, "LDAP server port. LDAPS uses port 636 in place of the default LDAP port.")
+		ldapGroup.NewBoolArgument(&useLdaps, "-L", "--use-ldaps", false, "Use certificate-verified LDAPS.")
+		ldapGroup.NewBoolArgument(&useKerberos, "-k", "--use-kerberos", false, "Use Kerberos authentication.")
 	}
 
 	// Authentication flags
-	group_auth, err := ap.NewArgumentGroup("Authentication")
+	authGroup, err := ap.NewArgumentGroup("Authentication")
 	if err != nil {
-		fmt.Printf("[error] Error creating ArgumentGroup: %s\n", err)
+		logger.Warnf("Error creating authentication argument group: %s", err)
 	} else {
-		group_auth.NewStringArgument(&authDomain, "-d", "--domain", "", true, "Active Directory domain to authenticate to.")
-		group_auth.NewStringArgument(&authUsername, "-u", "--username", "", true, "User to authenticate as.")
-		group_auth.NewStringArgument(&authPassword, "-p", "--password", "", false, "Password to authenticate with.")
-		group_auth.NewStringArgument(&authHashes, "-H", "--hashes", "", false, "NT/LM hashes, format is LMhash:NThash.")
+		authGroup.NewStringArgument(&authDomain, "-d", "--domain", "", true, "Active Directory domain to authenticate to.")
+		authGroup.NewStringArgument(&authUsername, "-u", "--username", "", true, "User to authenticate as.")
+		authGroup.NewStringArgument(&authPassword, "-p", "--password", "", false, "Password to authenticate with.")
+		authGroup.NewStringArgument(&authHashes, "-H", "--hashes", "", false, "NT/LM hashes, format is LMhash:NThash.")
 	}
 
 	ap.Parse()
@@ -90,6 +90,9 @@ func parseArgs() {
 
 func main() {
 	parseArgs()
+	if debug {
+		logger.SetLevel(logger.LevelDebug)
+	}
 	if err := run(); err != nil {
 		logger.Warn(err.Error())
 		os.Exit(1)
@@ -98,7 +101,7 @@ func main() {
 
 func run() error {
 	if !quiet {
-		fmt.Printf("ldapconsole v%s - by Remi GASCOU (Podalirius) @ TheManticoreProject\n\n", VERSION)
+		logger.Printf("%s v%s - by Remi GASCOU (Podalirius) @ TheManticoreProject", executableName, VERSION)
 	}
 
 	// Set up credentials
@@ -107,31 +110,38 @@ func run() error {
 		return fmt.Errorf("Error creating credentials: %w", err)
 	}
 
-	// Use LDAPS default port if not explicitly set
-	if useLdaps && ldapPort == 389 {
-		ldapPort = 636
+	port := ldapPort
+	if useLdaps && port == 389 {
+		port = 636
 	}
 
 	if !quiet {
 		if authDomain != "" {
-			fmt.Printf("[>] Trying to authenticate as \"%s\\%s\" on %s ...\n", authDomain, authUsername, domainController)
+			logger.Infof("Trying to authenticate as %q on %s ...", authDomain+"\\"+authUsername, domainController)
 		} else {
-			fmt.Printf("[>] Trying to authenticate as \"%s\" on %s ...\n", authUsername, domainController)
+			logger.Infof("Trying to authenticate as %q on %s ...", authUsername, domainController)
 		}
 	}
 
 	// Init the LDAP session
-	ldapSession, err := ldap.NewSession(domainController, ldapPort, creds, useLdaps, useKerberos)
+	ldapSession, err := ldap.NewSession(domainController, port, creds, useLdaps, useKerberos)
 	if err != nil {
 		return fmt.Errorf("Error creating LDAP session: %w", err)
 	}
+	defer ldapSession.Close()
+	if !useLdaps && !useKerberos && creds.GetPassword() != "" && !creds.CanPassTheHash() {
+		ldapSession.SetNTLMSealing()
+	}
 
 	success, err := ldapSession.Connect()
-	if !success {
+	if err != nil {
 		return fmt.Errorf("Error connecting to LDAP server: %w", err)
 	}
+	if !success {
+		return fmt.Errorf("Error connecting to LDAP server")
+	}
 	if !quiet {
-		fmt.Printf("[+] Authentication successful!\n\n")
+		logger.Info("Authentication successful.")
 	}
 
 	// Resolve the default search base from the RootDSE
@@ -139,7 +149,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("Error fetching RootDSE: %w", err)
 	}
-	searchBase := rootDSE.GetAttributeValue("defaultNamingContext")
+	searchBase := rootDSE.GetEqualFoldAttributeValue("defaultNamingContext")
 
 	searcher := core.NewLDAPSearcher(ldapSession, debug)
 
@@ -156,15 +166,14 @@ func run() error {
 		}
 
 		if xlsxOutput != "" {
-			fmt.Printf("[>] Exporting %d results to %s ... ", len(results), xlsxOutput)
+			logger.Infof("Exporting %d results to %s ...", len(results), xlsxOutput)
 			if err := core.ExportToXLSX(xlsxOutput, results, queryAttributes); err != nil {
-				fmt.Println()
 				return fmt.Errorf("Error exporting to XLSX: %w", err)
 			}
-			fmt.Println("done.")
+			logger.Info("Export complete.")
 		} else {
 			core.PrintResults(results)
-			fmt.Printf("└──> LDAP query returned %d results.\n", len(results))
+			logger.Printf("└──> LDAP query returned %d results.", len(results))
 		}
 		return nil
 	}

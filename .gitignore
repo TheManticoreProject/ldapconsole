@@ -24,4 +24,9 @@ go.work.sum
 # env file
 .env
 
-./bin/*
+/bin/
+/build/
+/release/
+/manticore-ldapconsole
+/.private/
+/.claude/
